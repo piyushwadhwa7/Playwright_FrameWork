@@ -1,10 +1,13 @@
 package com.qa.opencart.factory;
 
 import com.microsoft.playwright.*;
+import com.qa.opencart.Utilities.ConfigUtil;
+import com.qa.opencart.constants.AppConstants;
 
-import java.io.FileInputStream;
-import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Properties;
 
 /**
@@ -73,10 +76,12 @@ public class PlaywrightFactory {
     public Page initBrowser(Properties prop){
         String browserName=prop.getProperty("browser").trim();
         tlBrowserName.set(browserName);
-        tlEnvironmentName.set(System.getProperty(
-                "test.env",
-                prop.getProperty("env", "local")
-        ).trim());
+        // initProp() already resolves the selected environment. Do not replace it
+        // with the value of the config file (which may contain a descriptive value
+        // such as "staging").
+        if (tlEnvironmentName.get() == null) {
+            tlEnvironmentName.set(ConfigUtil.resolveEnvironmentName());
+        }
         System.out.println("Initializing Playwright Browser "+browserName);
         // Headed by default for local runs; CI passes -Dheadless=true (no display on runners)
         boolean headless = Boolean.parseBoolean(System.getProperty("headless", "false"));
@@ -129,35 +134,60 @@ public class PlaywrightFactory {
      * @throws RuntimeException if the file is missing or cannot be read
      */
     public Properties initProp() {
-        // config.properties is git-ignored (may hold real local credentials). When it
-        // is absent (e.g. a fresh CI checkout), fall back to the tracked template with
-        // blank credentials — the real values then come from -Dusername/-Dpassword.
-        String configPath = "./src/test/resources/config/config.properties";
-        String templatePath = "./src/test/resources/config/config.properties.template";
-        String pathToLoad = new java.io.File(configPath).exists() ? configPath : templatePath;
-        try {
-            FileInputStream ip= new FileInputStream(pathToLoad);
-            prop = new Properties();
-            try {
-                prop.load(ip);
-            } catch (IOException e) {
-                throw new RuntimeException(e);
+        // The environment can be supplied by Maven/Jenkins (-Dtest.env or -Denv),
+        // by a CI environment variable (TEST_ENV), or defaults to local.
+        String envName = ConfigUtil.resolveEnvironmentName();
+        System.out.println("Initializing Playwright Environment "+envName);
+        Path configPath = switch (envName) {
+            case "DEV" -> Path.of(AppConstants.DEV_CONFIGURATION_FILE);
+            case "QA" -> Path.of(AppConstants.QA_CONFIGURATION_FILE);
+            case "UAT" -> Path.of(AppConstants.UAT_CONFIGURATION_FILE);
+            case "LOCAL", "PROD" -> Path.of(AppConstants.PROD_CONFIGURATION_FILE);
+            default -> throw new IllegalArgumentException("Invalid environment: " + envName);
+        };
+
+        // config.properties is intentionally ignored by Git. A clean GitHub/Jenkins
+        // checkout therefore uses the tracked template and receives secrets below.
+        if (!Files.isRegularFile(configPath)) {
+            if (envName.equals("LOCAL") || envName.equals("PROD")) {
+                configPath = Path.of("src/test/resources/config/config.properties.template");
+            } else {
+                throw new IllegalStateException(
+                        "Configuration file not found for environment " + envName + ": " + configPath
+                );
             }
-        } catch (FileNotFoundException e) {
-            throw new RuntimeException(e);
         }
-        // Allow -Dusername / -Dpassword (e.g. GitHub Actions secrets) to override the
-        // values in config.properties, so real credentials never live in the repo.
-        String sysUser = System.getProperty("username");
-        String sysPass = System.getProperty("password");
-        String goRestToken = System.getProperty("gorest.bearer.token");
-        if (sysUser != null && !sysUser.isBlank()) prop.setProperty("username", sysUser);
-        if (sysPass != null && !sysPass.isBlank()) prop.setProperty("password", sysPass);
-        if (goRestToken != null && !goRestToken.isBlank()) prop.setProperty("gorest_bearer_token", goRestToken);
-        tlEnvironmentName.set(System.getProperty(
-                "test.env",
-                prop.getProperty("env", "local")
-        ).trim());
+
+        prop = new Properties();
+        try (InputStream input = Files.newInputStream(configPath)) {
+            prop.load(input);
+        } catch (IOException e) {
+            throw new RuntimeException("Unable to load configuration: " + configPath, e);
+        }
+
+        // JVM properties keep the existing GitHub Actions contract. The explicit
+        // environment-variable aliases also support Jenkins Credentials Binding.
+        ConfigUtil.setIfPresent(prop, "username", ConfigUtil.firstNonBlank(
+                System.getProperty("username"),
+                System.getenv("OC_USERNAME"),
+                System.getenv("CI_USERNAME"),
+                System.getenv("JENKINS_USERNAME")
+        ));
+        ConfigUtil.setIfPresent(prop, "password", ConfigUtil.firstNonBlank(
+                System.getProperty("password"),
+                System.getenv("OC_PASSWORD"),
+                System.getenv("CI_PASSWORD"),
+                System.getenv("JENKINS_PASSWORD")
+        ));
+        ConfigUtil.setIfPresent(prop, "gorest_bearer_token", ConfigUtil.firstNonBlank(
+                System.getProperty("gorest.bearer.token"),
+                System.getenv("GOREST_TOKEN"),
+                System.getenv("GOREST_BEARER_TOKEN"),
+                System.getenv("CI_GOREST_TOKEN"),
+                System.getenv("JENKINS_GOREST_TOKEN")
+        ));
+
+        tlEnvironmentName.set(envName);
         return prop;
     }
 }
