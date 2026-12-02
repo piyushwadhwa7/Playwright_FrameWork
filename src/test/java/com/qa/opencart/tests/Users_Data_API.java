@@ -22,6 +22,7 @@ import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import static io.restassured.module.jsv.JsonSchemaValidator.matchesJsonSchemaInClasspath;
 
 
@@ -48,6 +49,10 @@ public class Users_Data_API extends BaseApiTest {
                         "active"}};
     }
 
+    private String uniqueEmail(String prefix) {
+        return prefix + uniqueValue + UUID.randomUUID().toString().replace("-", "") + "@example.com";
+    }
+
 
     @Test(priority = 1, dataProvider = "UserDataProvider_Data", description = "Creates a user with valid data using POST /users and validates the response status, headers, and body")
     @Severity(SeverityLevel.CRITICAL)
@@ -56,7 +61,7 @@ public class Users_Data_API extends BaseApiTest {
         // methods to verify the API : Given , When, Then
         String userPayload = Payload.userData(createdUserName, createdUserEmail, createdUserGender, createdUserStatus);
         RestAssured.baseURI = "https://gorest.co.in/public/v2/";
-        String response = given().auth().oauth2(token)
+        Response response = given().auth().oauth2(token)
                 .header("Content-Type", "application/json")
                 .body(userPayload)
                 .when()
@@ -89,19 +94,15 @@ public class Users_Data_API extends BaseApiTest {
                 .body("status", anyOf(equalTo("active"), equalTo("inactive")))
                 .body("status", equalTo(createdUserStatus))
                 .extract()
-                .response().asString();
-        JsonPath jPath= new  JsonPath(response);
-        System.out.println("Created user reponse : " + response);
-        int createdUserId =jPath.getInt("id");
+                .response();
+        Integer createdUserId = response.path("id");
+        Payload.saveCreatedUserId(createdUserEmail, createdUserId);
+        System.out.println("Created user response : " + response.asString());
         System.out.println("Created User ID: " + createdUserId);
-
-//        Integer createdUserId = response.path("id");
-//        Payload.saveCreatedUserId(createdUserEmail, createdUserId);
-//        System.out.println("Response as json / string "+ response.asString());
-//        Assert.assertTrue(
-//                response.getHeader("Location").endsWith("/" + createdUserId),
-//                "Location header should end with created user id"
-        //);
+        Assert.assertTrue(
+                response.getHeader("Location").endsWith("/" + createdUserId),
+                "Location header should end with created user id"
+        );
     }
 
     @Test(priority = 2, description = "Retrieves all users using GET /users and validates the response list and required user fields")
@@ -244,7 +245,7 @@ public class Users_Data_API extends BaseApiTest {
     // This is practice api test for path paramter
     @Test(description = "Retrieves pets filtered by availability using GET /pet/findByStatus with a status query parameter")
     public void postmanJobsTest(){
-        RestAssured.baseURI = "https://petstore3.swagger.io/api/v3/";
+        RestAssured.baseURI = "https://petstore.swagger.io/v2/";
         given().pathParam("petStatus","available")
                 .when().get("pet/findByStatus?status={petStatus}")
                 .then().log().all().statusCode(200);
@@ -252,14 +253,15 @@ public class Users_Data_API extends BaseApiTest {
     }
     @Test(description = "Validates the filtered pet response status, headers, response time, IDs, and category data")
     public void postmanJobsTest2(){
-        RestAssured.baseURI = "https://petstore3.swagger.io/api/v3/";
+        RestAssured.baseURI = "https://petstore.swagger.io/v2/";
         given().pathParam("petStatus","available")
                 .when().get("pet/findByStatus?status={petStatus}")
                 .then().log().all()
                 .statusCode(200)
                 .statusLine("HTTP/1.1 200 OK")
-                .body("id", hasItems(100, 705737037, 222050969, 404078024, 987654, 1794746857618L, 1794752472679L, 81663, 1794761227, 1794761622, 987654321, 1794764843, 99, 15, -886591636, 667, 2, 123))
-                .body("category.name",hasItem("Dogs"))
+                .body("$", instanceOf(List.class))
+                .body("id", everyItem(notNullValue()))
+                .body("status", everyItem(equalTo("available")))
                 .header("Content-Type", "application/json")
                 .time(lessThan(3000L));
 
@@ -271,7 +273,7 @@ public class Users_Data_API extends BaseApiTest {
      */
     @Test(description = "Extracts pet names from a filtered response using JsonPath")
     public void postmanJobsJsonExtractTest(){
-        RestAssured.baseURI = "https://petstore3.swagger.io/api/v3/";
+        RestAssured.baseURI = "https://petstore.swagger.io/v2/";
         String response =given().pathParam("petStatus","available")
                 .when().get("pet/findByStatus?status={petStatus}")
                 .then().extract().response().asString();
@@ -296,7 +298,7 @@ public class Users_Data_API extends BaseApiTest {
     public void userDataUsingPojoTest(){
         UserRequest userRequest = new UserRequest();// class ko initalize karna hai with object
         userRequest.setName("piyush " + uniqueValue);
-        userRequest.setEmail("piyush"+ uniqueValue +"@gmail.com");
+        userRequest.setEmail(uniqueEmail("piyush.pojo"));
         userRequest.setGender("female");
         userRequest.setStatus("active");
 
@@ -314,20 +316,20 @@ public class Users_Data_API extends BaseApiTest {
     public void userDataUsingPojoArrayTest(){
         UserRequest userRequest = new UserRequest();
         userRequest.setName("piyush " + uniqueValue);
-        userRequest.setEmail("piyush"+ uniqueValue +"@gmail.com");
+        userRequest.setEmail(uniqueEmail("piyush.array"));
         userRequest.setGender("male");
         userRequest.setStatus("active");
         //Creation for user data 2
         UserRequest userRequest2 = new UserRequest();
 
         userRequest2.setName("riti " + uniqueValue);
-        userRequest2.setEmail("riti"+ uniqueValue +"@gmail.com");
+        userRequest2.setEmail(uniqueEmail("riti.array"));
         userRequest2.setGender("female");
         userRequest2.setStatus("active");
         // creation of user data 3
         UserRequest userRequest3 = new UserRequest();
         userRequest3.setName("rahul " + uniqueValue);
-        userRequest3.setEmail("rahul"+ uniqueValue +"@gmail.com");
+        userRequest3.setEmail(uniqueEmail("rahul.array"));
         userRequest3.setGender("male");
         userRequest3.setStatus("active");
         // creating an array list which will store the data for all 3 users
@@ -419,7 +421,7 @@ public class Users_Data_API extends BaseApiTest {
     public void jsonObjectClassDataTest(){
         JSONObject userdata = new JSONObject();
         userdata.put("name", "piyush");
-        userdata.put("email", "piyush"+ uniqueValue +"@gmail.com");
+        userdata.put("email", uniqueEmail("piyush.json"));
         userdata.put("gender", "male");
         userdata.put("status", "active");
 
