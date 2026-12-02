@@ -3,6 +3,7 @@ package com.qa.opencart.listners;
 import com.microsoft.playwright.BrowserContext;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Tracing;
+import com.qa.opencart.Utilities.ConfigUtil;
 import com.qa.opencart.ai.AllureHistoryReader;
 import com.qa.opencart.ai.FailureClassifier;
 import com.qa.opencart.ai.FlakyDetector;
@@ -18,6 +19,7 @@ import org.testng.ITestListener;
 import org.testng.ITestResult;
 import org.testng.annotations.ITestAnnotation;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Constructor;
@@ -131,12 +133,13 @@ public class TestAllureListners implements
     @Override
     public void onTestFailure(ITestResult result) {
         maskAllureParameters();
-        stopTrace(true, result);
 
         Page page = PlaywrightFactory.getPage();
         if (page != null) {
-            saveScreenshotPNG(page);
+            attachFailureScreenshot(page);
         }
+
+        stopTrace(true, result);
 
         String testName = getTestMethodName(result);
         saveTextLog("Test failed: " + testName);
@@ -267,7 +270,13 @@ public class TestAllureListners implements
     private static void maskAllureParameters() {
         Allure.getLifecycle().updateTestCase(test -> {
             test.getParameters().forEach(parameter -> {
-                if (!"dataProviderId".equals(parameter.getName())) {
+                if ("browser".equalsIgnoreCase(parameter.getName())) {
+                    String browser = PlaywrightFactory.getBrowserName();
+                    if (browser != null && !browser.isBlank()) {
+                        parameter.setValue(browser);
+                    }
+                    parameter.setMode(Parameter.Mode.DEFAULT);
+                } else if (!"dataProviderId".equals(parameter.getName())) {
                     parameter.setValue("[MASKED]");
                     parameter.setMode(Parameter.Mode.MASKED);
                 }
@@ -337,19 +346,23 @@ public class TestAllureListners implements
                 Path results = Path.of("allure-results");
                 Files.createDirectories(results);
                 Path environment = results.resolve("environment.properties");
-                if (!Files.exists(environment)) {
-                    String browsers = context.getSuite().getXmlSuite().getTests().stream()
-                            .map(test -> test.getParameter("browser"))
-                            .filter(browser -> browser != null && !browser.isBlank())
-                            .distinct()
-                            .collect(Collectors.joining(","));
-                    String properties = "browser=" + (browsers.isBlank() ? "n/a" : browsers) + "\n"
-                            + "environment=" + environment(context) + "\n"
-                            + "commit=" + commit() + "\n"
-                            + "buildNumber=" + buildNumber() + "\n"
-                            + "suite=" + context.getSuite().getName() + "\n";
-                    Files.writeString(environment, properties);
-                }
+                String browsers = context.getSuite().getXmlSuite().getTests().stream()
+                        .map(test -> test.getParameter("browser"))
+                        .filter(browser -> browser != null && !browser.isBlank())
+                        .distinct()
+                        .collect(Collectors.joining(","));
+                String properties = "browser=" + (browsers.isBlank() ? "n/a" : browsers) + "\n"
+                        + "environment=" + environment(context) + "\n"
+                        + "commit=" + commit() + "\n"
+                        + "buildNumber=" + buildNumber() + "\n"
+                        + "suite=" + context.getSuite().getName() + "\n";
+                Files.writeString(
+                        environment,
+                        properties,
+                        StandardOpenOption.CREATE,
+                        StandardOpenOption.TRUNCATE_EXISTING,
+                        StandardOpenOption.WRITE
+                );
 
                 Path executor = results.resolve("executor.json");
                 if (!Files.exists(executor)) {
@@ -384,8 +397,22 @@ public class TestAllureListners implements
     }
 
     private static String environment(ITestContext context) {
-        String environment = System.getProperty("test.env", System.getenv().getOrDefault("TEST_ENV", "local"));
-        return environment == null || environment.isBlank() ? "local" : environment.trim();
+        return ConfigUtil.resolveEnvironmentName();
+    }
+
+    /** Attaches an explicit PNG stream so failures always show a screenshot in Allure. */
+    private static void attachFailureScreenshot(Page page) {
+        try {
+            byte[] screenshot = page.screenshot(new Page.ScreenshotOptions().setFullPage(true));
+            Allure.addAttachment(
+                    "Failure screenshot",
+                    "image/png",
+                    new ByteArrayInputStream(screenshot),
+                    ".png"
+            );
+        } catch (RuntimeException exception) {
+            System.err.println("Unable to attach failure screenshot: " + exception.getMessage());
+        }
     }
 
     private static String commit() {
