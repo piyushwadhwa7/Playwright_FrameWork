@@ -7,7 +7,9 @@ on:
 jobs:
   test:
     timeout-minutes: 60
-    runs-on: ubuntu-latest
+    # Pin the runner because Playwright 1.60 does not support Ubuntu 26.04,
+    # which is currently returned by ubuntu-latest.
+    runs-on: ubuntu-24.04
     steps:
     - uses: actions/checkout@v5
     - uses: actions/setup-java@v5
