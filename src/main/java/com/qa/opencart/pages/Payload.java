@@ -18,8 +18,12 @@ public class Payload {
     private static String createdUserStatus;
     private static String updatedUserName;
     private static String updatedUserStatus;
-    private static final Map<String, Integer> createdUserIds = new ConcurrentHashMap<>();
 
+    public static void setCreatedUserName(String createdUserName) {
+        Payload.createdUserName = createdUserName;
+    }
+
+    private static final Map<String, Integer> createdUserIds = new ConcurrentHashMap<>();
 
     /**
      * Returns a sample course/event JSON response used by
